@@ -9,6 +9,7 @@
 #include "ContentBrowserModule.h"
 #include "Editor.h"
 #include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "IContentBrowserSingleton.h"
@@ -279,6 +280,16 @@ TSharedRef<SWidget> SNibsLODBatchPanel::MakeToolbar()
 
 		+ SHorizontalBox::Slot()
 		.AutoWidth()
+		.Padding(0.f, 0.f, 4.f, 0.f)
+		[
+			SNew(SButton)
+			.Text(FText::FromString(TEXT("读取关卡全部")))
+			.ToolTipText(FText::FromString(TEXT("一键遍历当前已加载关卡的所有 Actor，收集所有 StaticMeshComponent 所用模型")))
+			.OnClicked(this, &SNibsLODBatchPanel::OnScanLevelAllClicked)
+		]
+
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
 		.Padding(0.f, 0.f, 8.f, 0.f)
 		[
 			SNew(SButton)
@@ -438,6 +449,12 @@ FReply SNibsLODBatchPanel::OnScanContentBrowserClicked()
 	return FReply::Handled();
 }
 
+FReply SNibsLODBatchPanel::OnScanLevelAllClicked()
+{
+	ScanLevelAll();
+	return FReply::Handled();
+}
+
 FReply SNibsLODBatchPanel::OnScanLevelSelectionClicked()
 {
 	ScanLevelSelection();
@@ -545,6 +562,49 @@ void SNibsLODBatchPanel::ScanContentBrowser()
 	{
 		WriteScanCsv();
 		SetStatus(FString::Printf(TEXT("已读取 %d 个 StaticMesh；已有自定义 LOD 的模型会跳过。日志已写入 Saved/NibsLODBatch。"), Rows.Num()));
+	}
+}
+
+void SNibsLODBatchPanel::ScanLevelAll()
+{
+	Rows.Reset();
+
+	TSet<FString> Seen;
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Components(*It);
+			for (UStaticMeshComponent* Component : Components)
+			{
+				if (Component)
+				{
+					AddMesh(Component->GetStaticMesh(), Seen);
+				}
+			}
+		}
+	}
+
+	LastScanned = Rows.Num();
+	Rows.Sort([](const TSharedPtr<FNibsLODRow>& A, const TSharedPtr<FNibsLODRow>& B)
+	{
+		return A->AssetPath < B->AssetPath;
+	});
+
+	if (RowListView.IsValid())
+	{
+		RowListView->RequestListRefresh();
+	}
+
+	if (Rows.Num() == 0)
+	{
+		SetStatus(TEXT("当前已加载关卡中没有找到 StaticMeshComponent。"));
+	}
+	else
+	{
+		WriteScanCsv();
+		SetStatus(FString::Printf(TEXT("已读取当前关卡全部 StaticMesh：%d 个；可逐行取消勾选。"), Rows.Num()));
 	}
 }
 

@@ -32,6 +32,7 @@ private:
 	TSharedRef<ITableRow> OnGenerateRow(TSharedPtr<FNibsLODRow> Item, const TSharedRef<STableViewBase>& OwnerTable);
 
 	FReply OnScanContentBrowserClicked();
+	FReply OnScanLevelAllClicked();
 	FReply OnScanLevelSelectionClicked();
 	FReply OnSelectAllClicked();
 	FReply OnSelectNoneClicked();
@@ -39,6 +40,7 @@ private:
 	FReply OnOpenOutputDirClicked();
 
 	void ScanContentBrowser();
+	void ScanLevelAll();
 	void ScanLevelSelection();
 	void AddMesh(UStaticMesh* Mesh, TSet<FString>& Seen);
 	void ApplyPreset(int32 InLodCount, int32 InP1, int32 InP2, int32 InP3);
