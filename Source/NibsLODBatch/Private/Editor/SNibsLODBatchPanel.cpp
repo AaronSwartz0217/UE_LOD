@@ -679,9 +679,29 @@ void SNibsLODBatchPanel::AddMesh(UStaticMesh* Mesh, TSet<FString>& Seen)
 		Row->Triangles.Add(Mesh->GetNumTriangles(Index));
 	}
 	Row->MaterialSlots = Mesh->GetStaticMaterials().Num();
-	Row->bEligible = !HasCustomLODs(Mesh);
+
+	if (Mesh->bDoFastBuild)
+	{
+		Row->bEligible = false;
+		Row->Status = TEXT("跳过：FastBuild 网格");
+	}
+	else if (!Mesh->IsMeshDescriptionValid(0))
+	{
+		Row->bEligible = false;
+		Row->Status = TEXT("跳过：LOD0 源数据无效");
+	}
+	else if (HasCustomLODs(Mesh))
+	{
+		Row->bEligible = false;
+		Row->Status = TEXT("跳过：已有自定义 LOD");
+	}
+	else
+	{
+		Row->bEligible = true;
+		Row->Status = TEXT("可处理");
+	}
+
 	Row->bChecked = Row->bEligible;
-	Row->Status = Row->bEligible ? TEXT("可处理") : TEXT("跳过：已有自定义 LOD");
 	Rows.Add(Row);
 }
 
@@ -784,6 +804,18 @@ bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) cons
 	if (!Mesh)
 	{
 		OutStatus = TEXT("跳过：资产已卸载");
+		return false;
+	}
+
+	if (Mesh->bDoFastBuild)
+	{
+		OutStatus = TEXT("跳过：FastBuild 网格");
+		return false;
+	}
+
+	if (!Mesh->IsMeshDescriptionValid(0))
+	{
+		OutStatus = TEXT("跳过：LOD0 源数据无效");
 		return false;
 	}
 
