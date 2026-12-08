@@ -358,6 +358,7 @@ void SNibsLODBatchPanel::Construct(const FArguments& InArgs)
 	StatusMessage = TEXT(
 		"在内容浏览器选中静态模型或文件夹，或在关卡中选中物体，然后点「读取选中」。"
 		"已有自定义 LOD、Nanite 网格会跳过。执行后若改动落在当前关卡，会自动重建纹理流送数据；"
+		"使用静态光照的关卡还需重新构建光照。"
 		"贴图属性只读，修复请用 T-03「NIBS 纹理流送」面板。");
 
 	ChildSlot
@@ -1025,6 +1026,7 @@ void SNibsLODBatchPanel::ApplyChecked()
 	// 纹理流送对齐：组件里的流送数据由 LOD 屏幕尺寸 / UV 密度推导，
 	// 改完 LOD 必须重建，否则贴图 mip 会与新 LOD 错位。贴图属性本身只读，仍由 T-03 负责。
 	FString StreamingNote;
+	FString LightingNote;
 	if (AppliedMeshes.Num() > 0)
 	{
 		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
@@ -1060,6 +1062,10 @@ void SNibsLODBatchPanel::ApplyChecked()
 			StreamingNote = TEXT(
 				" 改动的网格不在当前关卡：请打开其所在关卡后执行 Build > Build Texture Streaming，否则贴图 mip 会与新 LOD 错位。");
 		}
+
+		// LOD 变更会让静态光照的烘焙结果失效；Lumen / 全动态光照无需此步
+		LightingNote = TEXT(
+			" 若关卡使用静态光照（烘焙光照），请执行 Build > Build Lighting Only 重新构建光照；Lumen/全动态光照可忽略。");
 	}
 
 	if (RowListView.IsValid())
@@ -1068,8 +1074,8 @@ void SNibsLODBatchPanel::ApplyChecked()
 	}
 
 	SetStatus(FString::Printf(
-		TEXT("批量 LOD 完成：成功 %d，失败/跳过 %d。日志已写入 Saved/NibsLODBatch。%s"),
-		Success, Failed, *StreamingNote));
+		TEXT("批量 LOD 完成：成功 %d，失败/跳过 %d。日志已写入 Saved/NibsLODBatch。%s%s"),
+		Success, Failed, *StreamingNote, *LightingNote));
 }
 
 bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) const

@@ -46,6 +46,10 @@ NIBS（UE 5.4）的编辑器侧批量 LOD 插件 `NibsLODBatch`。在内容浏�
 - 改动的网格不在当前关卡时，状态栏会提示打开其所在关卡后手动执行 Build Texture Streaming。
 - 工具不写任何贴图属性；贴图侧的 `NeverStream` / mip / 2 的幂 / 压缩修复仍由 T-03「NIBS 纹理流送」面板负责，两个工具互不覆盖。
 
+## 与光照构建的关系
+
+LOD 变更会使静态光照的烘焙结果失效。若关卡使用烘焙光照（Allow Static Lighting），执行批量 LOD 后需要执行 Build > Build Lighting Only 重新构建光照；使用 Lumen 或全动态光照时无需此步。
+
 ## 产物
 
 输出目录：`Saved/NibsLODBatch/`。
