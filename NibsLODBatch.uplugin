@@ -3,7 +3,7 @@
 	"Version": 2,
 	"VersionName": "0.2.0",
 	"FriendlyName": "Nibs LOD Batch",
-	"Description": "NIBS F06 批量 LOD 工具：批量生成 LOD、设置减面比例与 LOD Group，自动对齐纹理流送（Build Texture Streaming），并输出审计 CSV。",
+	"Description": "NIBS T-06 批量 LOD 工具：批量生成 LOD、设置减面比例与 LOD Group，自动对齐纹理流送（Build Texture Streaming），并输出审计 CSV。",
 	"Category": "Performance",
 	"CreatedBy": "NIBS",
 	"CreatedByURL": "",

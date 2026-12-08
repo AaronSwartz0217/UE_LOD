@@ -34,7 +34,7 @@ namespace
 		UToolMenus* Menus = UToolMenus::Get();
 		if (!Menus)
 		{
-			UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsF06] ToolMenus 不可用，菜单入口未注册，可从 Window 菜单打开标签页"));
+			UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsT06] ToolMenus 不可用，菜单入口未注册，可从 Window 菜单打开标签页"));
 			return;
 		}
 
@@ -43,19 +43,19 @@ namespace
 		UToolMenu* ToolsMenu = Menus->ExtendMenu(TEXT("LevelEditor.MainMenu.Tools"));
 		if (!ToolsMenu)
 		{
-			UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsF06] 未找到 Tools 菜单，跳过菜单注册"));
+			UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsT06] 未找到 Tools 菜单，跳过菜单注册"));
 			return;
 		}
 
 		FToolMenuSection& Section = ToolsMenu->FindOrAddSection(TEXT("NibsTools"), FText::FromString(TEXT("NIBS")));
 		Section.AddMenuEntry(
 			TEXT("NibsLODBatchPanel"),
-			FText::FromString(TEXT("NIBS 批量 LOD（F06）")),
+			FText::FromString(TEXT("NIBS 批量 LOD（T-06）")),
 			FText::FromString(TEXT("批量读取 StaticMesh，生成 LOD、设置减面比例与 LOD Group，并输出审计 CSV")),
 			FSlateIcon(),
 			FUIAction(FExecuteAction::CreateStatic(&OpenLODBatchTab)));
 
-		UE_LOG(LogNibsLODBatch, Log, TEXT("[NibsF06] 已注册面板：Tools > NIBS > NIBS 批量 LOD（F06）"));
+		UE_LOG(LogNibsLODBatch, Log, TEXT("[NibsT06] 已注册面板：Tools > NIBS > NIBS 批量 LOD（T-06）"));
 	}
 }
 
@@ -64,7 +64,7 @@ void NibsLODBatch::RegisterPanel()
 	FGlobalTabmanager::Get()
 		->RegisterNomadTabSpawner(LODBatchTabName, FOnSpawnTab::CreateStatic(&SpawnLODBatchTab))
 		.SetDisplayName(FText::FromString(TEXT("NIBS 批量 LOD")))
-		.SetTooltipText(FText::FromString(TEXT("F06 批量生成 StaticMesh LOD，输出扫描和执行日志")));
+		.SetTooltipText(FText::FromString(TEXT("T-06 批量生成 StaticMesh LOD，输出扫描和执行日志")));
 
 	if (UToolMenus* Menus = UToolMenus::Get())
 	{
@@ -73,7 +73,7 @@ void NibsLODBatch::RegisterPanel()
 	}
 	else
 	{
-		UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsF06] ToolMenus 不可用，菜单入口未注册，可从 Window 菜单打开标签页"));
+		UE_LOG(LogNibsLODBatch, Warning, TEXT("[NibsT06] ToolMenus 不可用，菜单入口未注册，可从 Window 菜单打开标签页"));
 	}
 }
 

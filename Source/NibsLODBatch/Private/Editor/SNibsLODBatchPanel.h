@@ -13,7 +13,7 @@ class SCheckBox;
 class SHeaderRow;
 
 /**
- * F06 批量 LOD 面板。
+ * T-06 批量 LOD 面板。
  * 只处理没有自定义 LOD 的 StaticMesh，避免覆盖美术手工 LOD。
  */
 class SNibsLODBatchPanel : public SCompoundWidget

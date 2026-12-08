@@ -1,4 +1,4 @@
-# UE_LOD · NIBS 批量 LOD 工具（F06）
+# UE_LOD · NIBS 批量 LOD 工具（T-06）
 
 NIBS（UE 5.4）的编辑器侧批量 LOD 插件 `NibsLODBatch`。在内容浏览器或关卡中一次选中多个静态模型，统一生成 LOD、设置各级减面比例与 LOD Group，并输出扫描与执行 CSV。
 
@@ -16,7 +16,7 @@ NIBS（UE 5.4）的编辑器侧批量 LOD 插件 `NibsLODBatch`。在内容浏�
 
 ## 使用
 
-菜单 **Tools > NIBS > NIBS 批量 LOD（F06）**，或 Window 菜单打开「NIBS 批量 LOD」标签页。
+菜单 **Tools > NIBS > NIBS 批量 LOD（T-06）**，或 Window 菜单打开「NIBS 批量 LOD」标签页。
 
 1. 点「读取内容浏览器选中」或「读取关卡选中物体」。
 2. 在列表中确认资产；已有自定义 LOD 的行显示「跳过」。

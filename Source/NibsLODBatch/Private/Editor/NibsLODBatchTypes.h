@@ -7,7 +7,7 @@
 
 class UStaticMesh;
 
-/** F06 列表中的一行静态模型。 */
+/** T-06 列表中的一行静态模型。 */
 struct FNibsLODRow
 {
 	TWeakObjectPtr<UStaticMesh> Mesh;

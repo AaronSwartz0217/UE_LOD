@@ -373,7 +373,7 @@ void SNibsLODBatchPanel::Construct(const FArguments& InArgs)
 			.Padding(0.f, 0.f, 0.f, 6.f)
 			[
 				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("NIBS 批量 LOD · F06")))
+				.Text(FText::FromString(TEXT("NIBS 批量 LOD · T-06")))
 				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
 			]
 
