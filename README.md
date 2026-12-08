@@ -67,4 +67,5 @@ NIBS（UE 5.4）的编辑器侧批量 LOD 插件 `NibsLODBatch`。在内容浏�
 - 不覆盖已有自定义 LOD；如需重做，请先在静态网格编辑器中清除 LOD。
 - 自动 LOD 按几何误差减面，`PercentTriangles` 是目标比例而非精确结果。
 - 无预览与按日志的批量回退，执行前请确认选中范围并保证资产已纳入源码管理。
+- 用编辑器 Ctrl+Z 撤销 LOD 修改后不会自动重建流送；撤销后需要手动执行 Build > Build Texture Streaming。
 - 纹理流送重建只覆盖当前关卡；同一网格被其他关卡引用时，需要分别在那些关卡执行 Build Texture Streaming。
