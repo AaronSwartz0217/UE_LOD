@@ -48,9 +48,9 @@ NIBS（UE 5.4）的编辑器侧批量 LOD 插件 `NibsLODBatch`。在内容浏�
 
 ## 与光照构建的关系
 
-LOD 变更会使静态光照的烘焙结果失效。若关卡使用烘焙光照（Allow Static Lighting），执行批量 LOD 后建议执行 Build > Build Lighting Only；使用 Lumen 或全动态光照时无需此步。
+LOD 变更（尤其修改 LOD Group 或 LOD0）可能使静态光照的烘焙结果失效。若关卡使用烘焙光照（Allow Static Lighting），执行批量 LOD 后建议检查并按需执行 Build > Build Lighting Only；使用 Lumen 或全动态光照时无需此步。
 
-不重建不会删除已有光照贴图，但编辑器会提示光照过期，最终打包前建议重建。修改 LOD Group 时，引擎会同时应用该组的默认 LightMapResolution，可能加剧光照过期；只想保留原光照时，保持 LOD Group 不变（工具在组未变化时会跳过设置）。
+不重建不会删除已有光照贴图，但可能出现光照过期或接缝，最终打包前建议重建。修改 LOD Group 时，引擎会同时应用该组的默认 LightMapResolution，可能加剧光照过期；只想保留原光照时，保持 LOD Group 不变（工具在组未变化时会跳过设置）。只增加或修改 LOD1+、LOD0 与 LightMapResolution 不变时，烘焙光照通常仍然有效，可以先跳过。
 
 ## 产物
 

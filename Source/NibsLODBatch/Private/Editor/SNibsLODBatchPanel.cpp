@@ -1063,9 +1063,9 @@ void SNibsLODBatchPanel::ApplyChecked()
 				" 改动的网格不在当前关卡：请打开其所在关卡后执行 Build > Build Texture Streaming，否则贴图 mip 会与新 LOD 错位。");
 		}
 
-		// LOD 变更会让静态光照的烘焙结果失效；Lumen / 全动态光照无需此步
+		// LOD 变更可能让静态光照的烘焙结果过期；Lumen / 全动态光照无需此步
 		LightingNote = TEXT(
-			" 若关卡使用静态光照（烘焙光照），建议执行 Build > Build Lighting Only；不重建不会删除已有光照贴图，但光照会标记为过期，最终打包前建议重建。Lumen/全动态光照可忽略。");
+			" 若关卡使用静态光照（烘焙光照），且本次改动了 LOD Group 或 LOD0，建议执行 Build > Build Lighting Only；不重建不会删除已有光照贴图，但可能出现光照过期。Lumen/全动态光照可忽略。");
 	}
 
 	if (RowListView.IsValid())
