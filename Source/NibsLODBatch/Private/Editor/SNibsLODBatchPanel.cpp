@@ -358,7 +358,7 @@ void SNibsLODBatchPanel::Construct(const FArguments& InArgs)
 	StatusMessage = TEXT(
 		"在内容浏览器选中静态模型或文件夹，或在关卡中选中物体，然后点「读取选中」。"
 		"已有自定义 LOD、Nanite 网格会跳过。执行后若改动落在当前关卡，会自动重建纹理流送数据；"
-		"使用静态光照的关卡还需重新构建光照。"
+		"使用静态光照的关卡建议重新构建光照；Lumen/全动态光照可跳过。"
 		"贴图属性只读，修复请用 T-03「NIBS 纹理流送」面板。");
 
 	ChildSlot
@@ -1065,7 +1065,7 @@ void SNibsLODBatchPanel::ApplyChecked()
 
 		// LOD 变更会让静态光照的烘焙结果失效；Lumen / 全动态光照无需此步
 		LightingNote = TEXT(
-			" 若关卡使用静态光照（烘焙光照），请执行 Build > Build Lighting Only 重新构建光照；Lumen/全动态光照可忽略。");
+			" 若关卡使用静态光照（烘焙光照），建议执行 Build > Build Lighting Only；不重建不会删除已有光照贴图，但光照会标记为过期，最终打包前建议重建。Lumen/全动态光照可忽略。");
 	}
 
 	if (RowListView.IsValid())
@@ -1126,15 +1126,18 @@ bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) cons
 
 	Mesh->Modify();
 	Mesh->PreEditChange(nullptr);
-	Mesh->SetNumSourceModels(NewCount);
 
+	// 先应用 LOD Group：UStaticMesh::SetLODGroup 会把 LOD 数与减面比例重置为组默认值，
+	// 因此必须在写入用户参数之前调用；组未变化时跳过，避免无谓地重置 LightMapResolution。
 	TArray<FName> Groups;
 	UStaticMesh::GetLODGroups(Groups);
 	const FName Group = GetLODGroup();
-	if (Groups.Contains(Group))
+	if (Groups.Contains(Group) && Mesh->LODGroup != Group)
 	{
 		Mesh->SetLODGroup(Group, false);
 	}
+
+	Mesh->SetNumSourceModels(NewCount);
 
 	for (int32 Index = 1; Index < NewCount; ++Index)
 	{
