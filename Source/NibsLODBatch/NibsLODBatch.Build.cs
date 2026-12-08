@@ -22,7 +22,9 @@ public class NibsLODBatch : ModuleRules
 			"ContentBrowser",
 			"AssetRegistry",
 			"InputCore",
-			"ApplicationCore"
+			"ApplicationCore",
+			// 贴图只读审计需要 GMaxRHIFeatureLevel
+			"RHI"
 		});
 	}
 }

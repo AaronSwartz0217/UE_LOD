@@ -8,16 +8,26 @@
 #include "Components/StaticMeshComponent.h"
 #include "ContentBrowserModule.h"
 #include "Editor.h"
+#include "EditorBuildUtils.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Engine/TextureDefines.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "IContentBrowserSingleton.h"
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/ScopedSlowTask.h"
 #include "NibsLODBatchLog.h"
+#include "RHI.h"
+#include "ScopedTransaction.h"
+#include "StaticMeshResources.h"
 #include "Selection.h"
 #include "Styling/CoreStyle.h"
 #include "Subsystems/EditorAssetSubsystem.h"
@@ -60,6 +70,176 @@ namespace
 			}
 		}
 		return Parts.Num() > 0 ? FString::Join(Parts, TEXT(" | ")) : TEXT("-");
+	}
+
+	bool LodBatchIsPowerOfTwo(int32 Value)
+	{
+		return Value > 0 && (Value & (Value - 1)) == 0;
+	}
+
+	/** 单张贴图的流送风险标记（与 T-03 的判定口径一致）。 */
+	struct FLodBatchTextureRiskFlags
+	{
+		FString Path;
+		bool bNeverStream = false;
+		bool bNoMip = false;
+		bool bNonPow2 = false;
+		bool bVirtual = false;
+	};
+
+	void LodBatchCollectMaterialTextures(UMaterialInterface* Material, TArray<UTexture2D*>& Out)
+	{
+		UMaterialInterface* Node = Material;
+		for (int32 Guard = 0; Node && Guard < 16; ++Guard)
+		{
+			TArray<UTexture*> UsedTextures;
+			Node->GetUsedTextures(UsedTextures, EMaterialQualityLevel::Num, false, GMaxRHIFeatureLevel, true);
+			for (UTexture* Used : UsedTextures)
+			{
+				if (UTexture2D* Texture = Cast<UTexture2D>(Used))
+				{
+					Out.Add(Texture);
+				}
+			}
+
+			UMaterialInstance* Instance = Cast<UMaterialInstance>(Node);
+			if (!Instance)
+			{
+				break;
+			}
+			for (const FTextureParameterValue& Parameter : Instance->TextureParameterValues)
+			{
+				if (UTexture2D* Texture = Cast<UTexture2D>(Parameter.ParameterValue))
+				{
+					Out.Add(Texture);
+				}
+			}
+			Node = Instance->Parent;
+		}
+	}
+
+	/**
+	 * 只读审计：统计网格材质用到的贴图里，哪些会削弱纹理流送收益。
+	 * 本工具不改贴图属性，修复仍由 T-03「NIBS 纹理流送」面板负责。
+	 */
+	void LodBatchAuditTextures(UStaticMesh* Mesh, FNibsLODRow& Row)
+	{
+		TSet<UTexture2D*> UniqueTextures;
+		for (const FStaticMaterial& Slot : Mesh->GetStaticMaterials())
+		{
+			TArray<UTexture2D*> Found;
+			LodBatchCollectMaterialTextures(Slot.MaterialInterface, Found);
+			for (UTexture2D* Texture : Found)
+			{
+				if (Texture)
+				{
+					UniqueTextures.Add(Texture);
+				}
+			}
+		}
+
+		Row.TextureCount = UniqueTextures.Num();
+		TArray<FString> Samples;
+		for (UTexture2D* Texture : UniqueTextures)
+		{
+			FLodBatchTextureRiskFlags Flags;
+			Flags.Path = Texture->GetOutermost() ? Texture->GetOutermost()->GetName() : Texture->GetName();
+			Flags.bVirtual = Texture->VirtualTextureStreaming != 0;
+			Flags.bNeverStream = Texture->NeverStream != 0;
+
+			const bool bNoMipmaps = Texture->MipGenSettings.GetValue() == TMGS_NoMipmaps;
+			Flags.bNoMip = bNoMipmaps || Texture->GetNumMips() <= 1;
+
+			const bool bPow2 = LodBatchIsPowerOfTwo(Texture->GetSizeX()) && LodBatchIsPowerOfTwo(Texture->GetSizeY());
+			Flags.bNonPow2 = !bPow2 && Texture->PowerOfTwoMode.GetValue() == ETexturePowerOfTwoSetting::None;
+
+			bool bRisk = false;
+			if (Flags.bNeverStream)
+			{
+				++Row.TexNeverStream;
+				bRisk = true;
+			}
+			if (Flags.bNoMip)
+			{
+				++Row.TexNoMip;
+				bRisk = true;
+			}
+			if (Flags.bNonPow2)
+			{
+				++Row.TexNonPow2;
+				bRisk = true;
+			}
+			if (Flags.bVirtual)
+			{
+				++Row.TexVirtual;
+				bRisk = true;
+			}
+			if (bRisk && Samples.Num() < 6)
+			{
+				Samples.Add(FPaths::GetCleanFilename(Flags.Path));
+			}
+		}
+
+		if (Row.TextureCount == 0)
+		{
+			Row.TextureSummary = TEXT("无材质贴图");
+		}
+		else if (!Row.HasTextureRisk())
+		{
+			Row.TextureSummary = TEXT("可流送");
+		}
+		else
+		{
+			TArray<FString> Parts;
+			if (Row.TexNeverStream > 0)
+			{
+				Parts.Add(FString::Printf(TEXT("常驻×%d"), Row.TexNeverStream));
+			}
+			if (Row.TexNoMip > 0)
+			{
+				Parts.Add(FString::Printf(TEXT("无mip×%d"), Row.TexNoMip));
+			}
+			if (Row.TexNonPow2 > 0)
+			{
+				Parts.Add(FString::Printf(TEXT("非2^n×%d"), Row.TexNonPow2));
+			}
+			if (Row.TexVirtual > 0)
+			{
+				Parts.Add(FString::Printf(TEXT("VT×%d"), Row.TexVirtual));
+			}
+			Row.TextureSummary = FString::Join(Parts, TEXT(" / "));
+		}
+
+		Row.TextureTooltip = FString::Printf(
+			TEXT("只读：贴图 %d 张。常驻(NeverStream) %d / 无 mip %d / 非 2 的幂 %d / VirtualTexture %d。\n"
+				"本工具不改贴图；这些项请用 T-03「NIBS 纹理流送」面板处理。"),
+			Row.TextureCount, Row.TexNeverStream, Row.TexNoMip, Row.TexNonPow2, Row.TexVirtual);
+		if (Samples.Num() > 0)
+		{
+			Row.TextureTooltip += FString::Printf(TEXT("\n示例：%s"), *FString::Join(Samples, TEXT("，")));
+		}
+	}
+
+	/** 读取各级屏幕尺寸：优先渲染数据，缺失时退回源模型编辑值。 */
+	void LodBatchReadScreenSizes(UStaticMesh* Mesh, TArray<float>& Out)
+	{
+		Out.Reset();
+		if (!Mesh)
+		{
+			return;
+		}
+		const int32 NumLods = Mesh->GetNumSourceModels();
+		if (const FStaticMeshRenderData* RenderData = Mesh->GetRenderData())
+		{
+			for (int32 Index = 0; Index < NumLods && Index < MAX_STATIC_MESH_LODS; ++Index)
+			{
+				Out.Add(RenderData->ScreenSize[Index].Default);
+			}
+		}
+		for (int32 Index = Out.Num(); Index < NumLods; ++Index)
+		{
+			Out.Add(Mesh->GetSourceModel(Index).ScreenSize.Default);
+		}
 	}
 
 	/** 表格行：勾选框 + 资产信息。 */
@@ -115,9 +295,28 @@ namespace
 				return MakeCell(FString::FromInt(Item->LODCount), TEXT("当前 LOD 数量"), FSlateColor::UseForeground());
 			}
 
+			if (ColumnName == TEXT("Sizes"))
+			{
+				const FSlateColor Color = Item->HasValidScreenSizes()
+					? FSlateColor::UseForeground()
+					: FSlateColor(FLinearColor(0.95f, 0.70f, 0.24f));
+				return MakeCell(
+					Item->ScreenSizesLabel(),
+					TEXT("各级 LOD 切换屏幕尺寸。纹理流送会读取这些值；执行后会按自动尺寸重算并重建流送数据。"),
+					Color);
+			}
+
 			if (ColumnName == TEXT("Triangles"))
 			{
 				return MakeCell(TrianglesLabel(Item->Triangles), TEXT("每级三角形数量"), FSlateColor::UseForeground());
+			}
+
+			if (ColumnName == TEXT("Tex"))
+			{
+				const FSlateColor Color = Item->HasTextureRisk()
+					? FSlateColor(FLinearColor(0.95f, 0.70f, 0.24f))
+					: FSlateColor::UseForeground();
+				return MakeCell(Item->TextureSummary, Item->TextureTooltip, Color);
 			}
 
 			if (ColumnName == TEXT("Slots"))
@@ -158,7 +357,8 @@ void SNibsLODBatchPanel::Construct(const FArguments& InArgs)
 {
 	StatusMessage = TEXT(
 		"在内容浏览器选中静态模型或文件夹，或在关卡中选中物体，然后点「读取选中」。"
-		"已有自定义 LOD 的模型会跳过，避免覆盖美术手工 LOD。");
+		"已有自定义 LOD、Nanite 网格会跳过。执行后若改动落在当前关卡，会自动重建纹理流送数据；"
+		"贴图属性只读，修复请用 T-03「NIBS 纹理流送」面板。");
 
 	ChildSlot
 	[
@@ -250,9 +450,17 @@ TSharedRef<SHeaderRow> SNibsLODBatchPanel::MakeHeaderRow()
 		.HAlignCell(HAlign_Center)
 		.DefaultLabel(FText::FromString(TEXT("LOD")))
 
+		+ SHeaderRow::Column(TEXT("Sizes"))
+		.FillWidth(1.5f)
+		.DefaultLabel(FText::FromString(TEXT("屏幕尺寸")))
+
 		+ SHeaderRow::Column(TEXT("Triangles"))
 		.FillWidth(2.8f)
 		.DefaultLabel(FText::FromString(TEXT("三角形")))
+
+		+ SHeaderRow::Column(TEXT("Tex"))
+		.FixedWidth(140.f)
+		.DefaultLabel(FText::FromString(TEXT("贴图流送（只读）")))
 
 		+ SHeaderRow::Column(TEXT("Slots"))
 		.FixedWidth(52.f)
@@ -680,6 +888,11 @@ void SNibsLODBatchPanel::AddMesh(UStaticMesh* Mesh, TSet<FString>& Seen)
 	}
 	Row->MaterialSlots = Mesh->GetStaticMaterials().Num();
 
+	LodBatchReadScreenSizes(Mesh, Row->ScreenSizes);
+
+	// 贴图侧只读审计：提示会削弱流送收益的贴图，写入仍归 T-03
+	LodBatchAuditTextures(Mesh, *Row);
+
 	if (Mesh->bDoFastBuild)
 	{
 		Row->bEligible = false;
@@ -690,6 +903,11 @@ void SNibsLODBatchPanel::AddMesh(UStaticMesh* Mesh, TSet<FString>& Seen)
 		Row->bEligible = false;
 		Row->Status = TEXT("跳过：LOD0 源数据无效");
 	}
+	else if (Mesh->NaniteSettings.bEnabled)
+	{
+		Row->bEligible = false;
+		Row->Status = TEXT("跳过：Nanite 开启（LOD 不参与 Nanite 渲染）");
+	}
 	else if (HasCustomLODs(Mesh))
 	{
 		Row->bEligible = false;
@@ -698,7 +916,9 @@ void SNibsLODBatchPanel::AddMesh(UStaticMesh* Mesh, TSet<FString>& Seen)
 	else
 	{
 		Row->bEligible = true;
-		Row->Status = TEXT("可处理");
+		Row->Status = Row->HasValidScreenSizes()
+			? TEXT("可处理")
+			: TEXT("可处理；屏幕尺寸非单调，执行后按自动尺寸重算并重建流送");
 	}
 
 	Row->bChecked = Row->bEligible;
@@ -742,61 +962,114 @@ void SNibsLODBatchPanel::ApplyChecked()
 		return;
 	}
 
-	FScopedSlowTask SlowTask(Targets.Num(), FText::FromString(TEXT("批量生成 LOD")));
-	SlowTask.MakeDialog();
-
 	TArray<FString> LogLines;
 	LogLines.Add(TEXT("asset,old_lod_count,new_lod_count,old_tris_lod0,new_tris_lod0,status"));
 
 	int32 Success = 0;
 	int32 Failed = 0;
-	for (const TSharedPtr<FNibsLODRow>& Row : Targets)
+	TSet<UStaticMesh*> AppliedMeshes;
+
+	// 整批放在一个事务里：网格 LOD 与 LOD Group 的改动可以整批 Undo。
 	{
-		SlowTask.EnterProgressFrame(1.f, FText::FromString(Row->AssetPath));
+		const FScopedTransaction Transaction(FText::FromString(TEXT("NIBS 批量 LOD：生成 LOD")));
+		FScopedSlowTask SlowTask(Targets.Num(), FText::FromString(TEXT("批量生成 LOD")));
+		SlowTask.MakeDialog();
 
-		UStaticMesh* Mesh = Row->Mesh.Get();
-		const int32 OldCount = Row->LODCount;
-		const int32 OldTriangles = Row->GetLOD0Triangles();
-		FString Result;
-		const bool bOk = ApplyToMesh(Mesh, Result);
-		if (bOk)
+		for (const TSharedPtr<FNibsLODRow>& Row : Targets)
 		{
-			++Success;
-		}
-		else
-		{
-			++Failed;
-		}
+			SlowTask.EnterProgressFrame(1.f, FText::FromString(Row->AssetPath));
 
-		int32 NewCount = OldCount;
-		int32 NewTriangles = OldTriangles;
-		if (Mesh)
-		{
-			NewCount = Mesh->GetNumSourceModels();
-			NewTriangles = Mesh->GetNumTriangles(0);
-			Row->LODCount = NewCount;
-			Row->Triangles.Reset();
-			for (int32 Index = 0; Index < NewCount; ++Index)
+			UStaticMesh* Mesh = Row->Mesh.Get();
+			const int32 OldCount = Row->LODCount;
+			const int32 OldTriangles = Row->GetLOD0Triangles();
+			FString Result;
+			const bool bOk = ApplyToMesh(Mesh, Result);
+			if (bOk)
 			{
-				Row->Triangles.Add(Mesh->GetNumTriangles(Index));
+				++Success;
+				if (Mesh)
+				{
+					AppliedMeshes.Add(Mesh);
+				}
 			}
-			Row->MaterialSlots = Mesh->GetStaticMaterials().Num();
-		}
-		Row->Status = Result;
+			else
+			{
+				++Failed;
+			}
 
-		LogLines.Add(FString::Printf(
-			TEXT("%s,%d,%d,%d,%d,%s"),
-			*CsvField(Row->AssetPath), OldCount, NewCount, OldTriangles, NewTriangles, *CsvField(Result)));
+			int32 NewCount = OldCount;
+			int32 NewTriangles = OldTriangles;
+			if (Mesh)
+			{
+				NewCount = Mesh->GetNumSourceModels();
+				NewTriangles = Mesh->GetNumTriangles(0);
+				Row->LODCount = NewCount;
+				Row->Triangles.Reset();
+				for (int32 Index = 0; Index < NewCount; ++Index)
+				{
+					Row->Triangles.Add(Mesh->GetNumTriangles(Index));
+				}
+				Row->MaterialSlots = Mesh->GetStaticMaterials().Num();
+				LodBatchReadScreenSizes(Mesh, Row->ScreenSizes);
+			}
+			Row->Status = Result;
+
+			LogLines.Add(FString::Printf(
+				TEXT("%s,%d,%d,%d,%d,%s"),
+				*CsvField(Row->AssetPath), OldCount, NewCount, OldTriangles, NewTriangles, *CsvField(Result)));
+		}
 	}
 
 	WriteApplyCsv(LogLines);
+
+	// 纹理流送对齐：组件里的流送数据由 LOD 屏幕尺寸 / UV 密度推导，
+	// 改完 LOD 必须重建，否则贴图 mip 会与新 LOD 错位。贴图属性本身只读，仍由 T-03 负责。
+	FString StreamingNote;
+	if (AppliedMeshes.Num() > 0)
+	{
+		UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		bool bAnyInCurrentWorld = false;
+		if (World)
+		{
+			for (TActorIterator<AActor> It(World); It && !bAnyInCurrentWorld; ++It)
+			{
+				TArray<UStaticMeshComponent*> Components;
+				It->GetComponents<UStaticMeshComponent>(Components);
+				for (const UStaticMeshComponent* Component : Components)
+				{
+					if (Component && AppliedMeshes.Contains(Component->GetStaticMesh()))
+					{
+						bAnyInCurrentWorld = true;
+						break;
+					}
+				}
+			}
+		}
+
+		if (World && bAnyInCurrentWorld)
+		{
+			const double StartSeconds = FPlatformTime::Seconds();
+			const bool bStreamingOk = FEditorBuildUtils::EditorBuildTextureStreaming(World);
+			StreamingNote = FString::Printf(
+				TEXT(" 已%s当前关卡的纹理流送数据（Build Texture Streaming，%.2f 秒）；关卡已标记修改，请保存关卡。"),
+				bStreamingOk ? TEXT("重建") : TEXT("尝试重建"),
+				FPlatformTime::Seconds() - StartSeconds);
+		}
+		else
+		{
+			StreamingNote = TEXT(
+				" 改动的网格不在当前关卡：请打开其所在关卡后执行 Build > Build Texture Streaming，否则贴图 mip 会与新 LOD 错位。");
+		}
+	}
 
 	if (RowListView.IsValid())
 	{
 		RowListView->RequestListRefresh();
 	}
 
-	SetStatus(FString::Printf(TEXT("批量 LOD 完成：成功 %d，失败/跳过 %d。日志已写入 Saved/NibsLODBatch。"), Success, Failed));
+	SetStatus(FString::Printf(
+		TEXT("批量 LOD 完成：成功 %d，失败/跳过 %d。日志已写入 Saved/NibsLODBatch。%s"),
+		Success, Failed, *StreamingNote));
 }
 
 bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) const
@@ -816,6 +1089,12 @@ bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) cons
 	if (!Mesh->IsMeshDescriptionValid(0))
 	{
 		OutStatus = TEXT("跳过：LOD0 源数据无效");
+		return false;
+	}
+
+	if (Mesh->NaniteSettings.bEnabled)
+	{
+		OutStatus = TEXT("跳过：Nanite 开启");
 		return false;
 	}
 
@@ -840,6 +1119,7 @@ bool SNibsLODBatchPanel::ApplyToMesh(UStaticMesh* Mesh, FString& OutStatus) cons
 	}
 
 	Mesh->Modify();
+	Mesh->PreEditChange(nullptr);
 	Mesh->SetNumSourceModels(NewCount);
 
 	TArray<FName> Groups;
@@ -1008,6 +1288,8 @@ FText SNibsLODBatchPanel::GetStatsText() const
 {
 	int32 Eligible = 0;
 	int32 Checked = 0;
+	int32 TextureRisk = 0;
+	int32 InvalidSizes = 0;
 	int64 TotalTriangles = 0;
 	for (const TSharedPtr<FNibsLODRow>& Row : Rows)
 	{
@@ -1023,12 +1305,14 @@ FText SNibsLODBatchPanel::GetStatsText() const
 		{
 			++Checked;
 		}
+		TextureRisk += Row->HasTextureRisk() ? 1 : 0;
+		InvalidSizes += Row->HasValidScreenSizes() ? 0 : 1;
 		TotalTriangles += Row->GetLOD0Triangles();
 	}
 
 	return FText::FromString(FString::Printf(
-		TEXT("已读取 %d 个模型，可处理 %d，勾选 %d；LOD0 合计 %lld 三角面。"),
-		Rows.Num(), Eligible, Checked, TotalTriangles));
+		TEXT("已读取 %d 个模型，可处理 %d，勾选 %d；贴图流送风险 %d，屏幕尺寸异常 %d；LOD0 合计 %lld 三角面。"),
+		Rows.Num(), Eligible, Checked, TextureRisk, InvalidSizes, TotalTriangles));
 }
 
 FText SNibsLODBatchPanel::GetStatusText() const
